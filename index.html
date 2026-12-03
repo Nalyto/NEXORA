@@ -298,7 +298,29 @@ async function signupSubmit(){
    if(errorEl)errorEl.textContent='Akun dibuat, tetapi setup perusahaan gagal: '+(e.message||'Silakan login lagi.');
  }
 }
-async function cloudProductsRequest(action,companyId,payload={}){const {data:{session}}=await supabaseClient.auth.getSession();if(!session?.access_token)throw new Error('Sesi login tidak ditemukan.');const response=await fetch('/api/products',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({action,companyId,...payload})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Sinkronisasi produk gagal.');return result;}
+async function cloudProductsRequest(action,companyId,payload={}){
+ const {data:{session}}=await supabaseClient.auth.getSession();if(!session?.access_token)throw new Error('Sesi login tidak ditemukan.');
+ let resolvedCompanyId=companyId;
+ // Local/legacy company IDs are generated in the browser and are not valid Supabase UUIDs.
+ // Resolve them to the signed-in user's real company UUID before calling the cloud API.
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(companyId||''))){
+  const userId=currentUser()?.authUserId||currentUser()?.id,companyName=currentCompany()?.name;
+  if(!userId||!companyName)throw new Error('Perusahaan cloud tidak dapat diidentifikasi. Silakan login ulang.');
+  const {data:members,error:memberError}=await supabaseClient.from('company_users').select('company_id').eq('user_id',userId).eq('status','active');
+  if(memberError)throw memberError;
+  const ids=[...new Set((members||[]).map(m=>m.company_id).filter(Boolean))];
+  if(!ids.length)throw new Error('Akun belum memiliki perusahaan cloud aktif.');
+  const {data:companies,error:companyError}=await supabaseClient.from('companies').select('id,name').in('id',ids);
+  if(companyError)throw companyError;
+  const normalize=v=>String(v||'').normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').trim().toLowerCase();
+  const match=(companies||[]).find(c=>normalize(c.name)===normalize(companyName));
+  if(match)resolvedCompanyId=match.id;
+  else if(ids.length===1)resolvedCompanyId=ids[0];
+  else throw new Error('Perusahaan aktif tidak cocok dengan data cloud. Pilih ulang perusahaan atau login kembali.');
+ }
+ const response=await fetch('/api/products',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({action,companyId:resolvedCompanyId,...payload})});
+ const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Sinkronisasi produk gagal.');return result;
+}
 function mapCloudProduct(p,companyId){return {id:p.legacy_id,companyId,name:p.name,type:p.type==='Layanan'?'Layanan':'Produk',category:p.category||'Umum',price:Number(p.price)||0,cost:Number(p.cost)||0,stock:Number(p.stock)||0,status:p.is_active!==false,active:p.is_active!==false,cloud:true};}
 async function refreshCloudProducts(companyId=currentCompany()?.id){if(!companyId)return;const result=await cloudProductsRequest('list',companyId);S.products=(S.products||[]).filter(p=>p.companyId!==companyId).concat((result.products||[]).map(p=>mapCloudProduct(p,companyId)));save();return result.products||[];}
 async function loadCloudUser(authUser){
