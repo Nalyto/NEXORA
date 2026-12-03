@@ -549,11 +549,38 @@ function companyForm(editId){
 }
 let tempLogo='';
 function previewLogo(el){const f=el.files[0];if(!f)return;if(f.size>2e6)return toast('Logo maksimal 2 MB');const r=new FileReader();r.onload=()=>{tempLogo=r.result;document.getElementById('cf_preview').innerHTML='<img src="'+tempLogo+'">'};r.readAsDataURL(f)}
-function saveCompany(editId){
+async function saveCompany(editId){
  const name=document.getElementById('cf_name').value.trim();if(!name)return toast('Nama perusahaan wajib diisi');
- const o={id:editId||id(),name,type:document.getElementById('cf_type').value,tax:+document.getElementById('cf_tax').value||0,phone:document.getElementById('cf_phone').value.trim(),email:document.getElementById('cf_email').value.trim(),address:document.getElementById('cf_address').value.trim(),logo:tempLogo||(editId?S.companies.find(x=>x.id===editId)?.logo:'')};
- if(editId){const i=S.companies.findIndex(x=>x.id===editId);S.companies[i]=o}else{S.companies.push(o);currentUser().companyIds.push(o.id);const b={id:id(),companyId:o.id,name:'Kantor Utama',code:'HQ',address:o.address,phone:o.phone,status:true};S.branches.push(b);currentUser().branchIds.push(b.id);S.currentCompanyId=o.id;S.currentBranchId=b.id}
- tempLogo='';save();closeModal();render();toast('Perusahaan berhasil disimpan');
+ const selectedType=document.getElementById('cf_type').value,typeMap={'Barang':'barang','Jasa':'jasa','Barang + Jasa':'barang_jasa'};
+ const tax=+document.getElementById('cf_tax').value||0,phone=document.getElementById('cf_phone').value.trim(),email=document.getElementById('cf_email').value.trim(),address=document.getElementById('cf_address').value.trim(),old=S.companies.find(x=>x.id===editId),isCloudUser=!!currentUser()?.cloud;
+ const isUuid=v=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(v||''));
+ try{
+  if(isCloudUser){
+   const {data:{session}}=await supabaseClient.auth.getSession();if(!session?.user)throw new Error('Sesi login tidak ditemukan. Login ulang.');
+   if(editId&&isUuid(editId)){
+    const {error}=await supabaseClient.from('companies').update({name,type:typeMap[selectedType]||'barang_jasa',tax_percent:tax,phone,email,address}).eq('id',editId);
+    if(error)throw error;
+    await loadCloudUser(session.user);S.currentCompanyId=editId;const b=companyBranches(editId)[0];if(b)S.currentBranchId=b.id;
+   }else{
+    const {data:company,error:companyError}=await supabaseClient.from('companies').insert({name,type:typeMap[selectedType]||'barang_jasa',tax_percent:tax,owner_id:session.user.id,phone,email,address}).select('id').single();
+    if(companyError)throw companyError;
+    try{
+     const {error:memberError}=await supabaseClient.from('company_users').insert({company_id:company.id,user_id:session.user.id,role:'owner',status:'active'});if(memberError)throw memberError;
+     const {error:branchError}=await supabaseClient.from('branches').insert({company_id:company.id,name:'Kantor Utama',code:'HQ',address,phone,is_active:true});if(branchError)throw branchError;
+    }catch(setupError){
+     await supabaseClient.from('company_users').delete().eq('company_id',company.id).eq('user_id',session.user.id);
+     await supabaseClient.from('companies').delete().eq('id',company.id);throw setupError;
+    }
+    if(editId){S.companies=S.companies.filter(x=>x.id!==editId);S.branches=S.branches.filter(x=>x.companyId!==editId);S.products=S.products.filter(x=>x.companyId!==editId);}
+    await loadCloudUser(session.user);S.currentCompanyId=company.id;const b=companyBranches(company.id)[0];if(b)S.currentBranchId=b.id;
+   }
+  }else{
+   const o={id:editId||id(),name,type:selectedType,tax,phone,email,address,logo:tempLogo||(editId?old?.logo:'')};
+   if(editId){const i=S.companies.findIndex(x=>x.id===editId);if(i>=0)S.companies[i]=o}
+   else{S.companies.push(o);currentUser().companyIds.push(o.id);const b={id:id(),companyId:o.id,name:'Kantor Utama',code:'HQ',address,phone,status:true};S.branches.push(b);currentUser().branchIds.push(b.id);S.currentCompanyId=o.id;S.currentBranchId=b.id}
+  }
+  tempLogo='';save();closeModal();render();toast(isCloudUser?'Perusahaan berhasil disimpan ke cloud.':'Perusahaan berhasil disimpan');
+ }catch(e){toast('Perusahaan gagal disimpan: '+(e.message||'Periksa koneksi dan izin database.'))}
 }
 function editCompany(id){tempLogo='';companyForm(id)}
 function branches(){
