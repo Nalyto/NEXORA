@@ -312,7 +312,7 @@ async function cloudProductsRequest(action,companyId,payload={}){
   if(!ids.length)throw new Error('Akun belum memiliki perusahaan cloud aktif.');
   const {data:companies,error:companyError}=await supabaseClient.from('companies').select('id,name').in('id',ids);
   if(companyError)throw companyError;
-  const normalize=v=>String(v||'').normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').trim().toLowerCase();
+  const normalize=v=>String(v||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
   const match=(companies||[]).find(c=>normalize(c.name)===normalize(companyName));
   if(match)resolvedCompanyId=match.id;
   else if(ids.length===1)resolvedCompanyId=ids[0];
