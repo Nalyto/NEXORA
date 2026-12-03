@@ -32,7 +32,7 @@ export default async function handler(req,res){
    if(!slug||!name||!items.length||items.length>50)return send(res,400,{error:'Lengkapi nama dan keranjang pesanan.'});
    const tableNumber=String(body.tableNumber||'').trim().slice(0,30),serviceDate=String(body.serviceDate||'').trim(),serviceTime=String(body.serviceTime||'').trim(),clientBrief=String(body.clientBrief||'').trim();
    if(name.length>100||phone.length>30||note.length>500)return send(res,400,{error:'Data pelanggan terlalu panjang.'});
-   const {data:store,error:se}=await db.from('online_stores').select('id,company_id,branch_id,is_published,table_number_enabled,table_number_options').eq('slug',slug).eq('is_published',true).maybeSingle();if(se)throw se;if(!store)return send(res,404,{error:'Toko tidak tersedia.'});
+   const {data:store,error:se}=await db.from('online_stores').select('id,company_id,branch_id,is_published,table_number_enabled,table_number_options,order_mode').eq('slug',slug).eq('is_published',true).maybeSingle();if(se)throw se;if(!store)return send(res,404,{error:'Toko tidak tersedia.'});
    if(store.table_number_enabled&&!tableNumber)return send(res,400,{error:'Nama meja wajib dipilih atau diisi.'});
    if(serviceDate&& !/^\\d{4}-\\d{2}-\\d{2}$/.test(serviceDate))return send(res,400,{error:'Tanggal layanan tidak valid.'});
    if(serviceTime&& !/^\\d{2}:\\d{2}$/.test(serviceTime))return send(res,400,{error:'Jam layanan tidak valid.'});
