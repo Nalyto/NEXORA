@@ -13,6 +13,11 @@ export default async function handler(req,res){
   if(authError||!user)return json(res,401,{error:'Sesi login tidak valid.'});
   const {action,companyId}=req.body||{};
   if(!companyId)return json(res,400,{error:'Perusahaan belum dipilih.'});
+  const {data:company,error:companyError}=await db.from('companies').select('type').eq('id',companyId).maybeSingle();
+  if(companyError)throw companyError;
+  if(!company)return json(res,404,{error:'Data perusahaan tidak ditemukan.'});
+  const businessType=String(company.type||'barang_jasa').toLowerCase();
+  const allowedTypes=businessType==='jasa'?['Layanan']:businessType==='barang'?['Produk']:['Produk','Layanan'];
   const {data:membership,error:membershipError}=await db.from('company_users').select('id,role,status').eq('company_id',companyId).eq('user_id',user.id).eq('status','active').maybeSingle();
   if(membershipError)throw membershipError;
   if(!membership)return json(res,403,{error:'Tidak memiliki akses ke perusahaan ini.'});
@@ -33,9 +38,11 @@ export default async function handler(req,res){
     if(countError)throw countError;
     if(count>0)return json(res,409,{error:'Produk cloud sudah tersedia. Impor awal dibatalkan untuk mencegah duplikasi.'});
    }
+   const invalidType=incoming.find(p=>!allowedTypes.includes(p.type));
+   if(invalidType)return json(res,400,{error:businessType==='jasa'?'Perusahaan jasa hanya dapat menyimpan jenis Layanan.':businessType==='barang'?'Perusahaan barang hanya dapat menyimpan jenis Produk.':'Jenis item harus Produk atau Layanan.'});
    const rows=incoming.map(p=>({
     company_id:companyId,legacy_id:String(p.id||p.legacy_id||'').slice(0,120),
-    name:String(p.name||'').trim().slice(0,160),type:p.type==='Layanan'?'Layanan':'Produk',
+    name:String(p.name||'').trim().slice(0,160),type:p.type,
     category:String(p.category||'Umum').trim().slice(0,100)||'Umum',
     price:Math.max(0,Number(p.price)||0),cost:Math.max(0,Number(p.cost)||0),
     stock:Math.max(0,Number(p.stock)||0),is_active:p.status===false||p.active===false?false:true,updated_at:new Date().toISOString()
