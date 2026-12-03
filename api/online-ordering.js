@@ -34,8 +34,8 @@ export default async function handler(req,res){
    if(name.length>100||phone.length>30||note.length>500)return send(res,400,{error:'Data pelanggan terlalu panjang.'});
    const {data:store,error:se}=await db.from('online_stores').select('id,company_id,branch_id,is_published,table_number_enabled,table_number_options,order_mode').eq('slug',slug).eq('is_published',true).maybeSingle();if(se)throw se;if(!store)return send(res,404,{error:'Toko tidak tersedia.'});
    if(store.table_number_enabled&&!tableNumber)return send(res,400,{error:'Nama meja wajib dipilih atau diisi.'});
-   if(serviceDate&& !/^\\d{4}-\\d{2}-\\d{2}$/.test(serviceDate))return send(res,400,{error:'Tanggal layanan tidak valid.'});
-   if(serviceTime&& !/^\\d{2}:\\d{2}$/.test(serviceTime))return send(res,400,{error:'Jam layanan tidak valid.'});
+   if(serviceDate&& !/^\d{4}-\d{2}-\d{2}$/.test(serviceDate))return send(res,400,{error:'Tanggal layanan tidak valid.'});
+   if(serviceTime&& !/^\d{2}:\d{2}$/.test(serviceTime))return send(res,400,{error:'Jam layanan tidak valid.'});
    if(clientBrief.length>2000)return send(res,400,{error:'Brief klien maksimal 2000 karakter.'});
    if(body.tableNumberSource==='qr'&&(!store.table_number_enabled||!tableNumber||!(store.table_number_options||[]).includes(tableNumber)))return send(res,400,{error:'Nomor meja dari QR Code tidak valid atau sudah dinonaktifkan. Scan ulang QR meja.'});
    if(tableNumber&&body.tableNumberSource==='dropdown'&&Array.isArray(store.table_number_options)&&store.table_number_options.length&&!store.table_number_options.includes(tableNumber))return send(res,400,{error:'Pilihan nama meja tidak valid.'});
