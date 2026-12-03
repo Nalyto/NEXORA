@@ -22,7 +22,7 @@ export default async function handler(req,res){
    if(error)throw error;if(!store)return send(res,404,{error:'Toko tidak ditemukan atau belum dipublikasikan.'});
    const requestedTable=String(body.tableNumber||'').trim();
    if(requestedTable&&(!store.table_number_enabled||!(store.table_number_options||[]).includes(requestedTable)))return send(res,404,{error:'QR meja tidak valid atau meja tidak tersedia.'});
-   const {data:products,error:pe}=await db.from('online_store_products').select('source_product_id,name,description,category,image_url,price').eq('store_id',store.id).eq('is_active',true).order('sort_order');
+   const {data:products,error:pe}=await db.from('online_store_products').select('source_product_id,name,description,category,image_url,price,item_type').eq('store_id',store.id).eq('is_active',true).order('sort_order');
    if(pe)throw pe;let qrisUrl=null;
    if(store.qris_image_path){const {data:signed,error:se}=await db.storage.from(BUCKET).createSignedUrl(store.qris_image_path,3600);if(!se)qrisUrl=signed.signedUrl;}
    return send(res,200,{store:{slug:store.slug,name:store.display_name||'NEXORA',description:store.description||'',orderMode:store.order_mode||'mixed',tableNumberEnabled:!!store.table_number_enabled,tableNumberOptions:store.table_number_options||[],tableNumber:requestedTable||null},products:products||[],qrisUrl});
@@ -50,7 +50,7 @@ export default async function handler(req,res){
    if(hasGoods&&store.order_mode==='services')return send(res,400,{error:'Toko ini hanya menerima pemesanan jasa.'});
    if(hasService&&(!serviceDate||!serviceTime))return send(res,400,{error:'Pilih tanggal dan jam layanan terlebih dahulu.'});
    const method=body.paymentMethod==='cash'?'cash':'qris_static';const orderNo='ONL-'+Date.now().toString().slice(-8)+'-'+Math.random().toString(36).slice(2,5).toUpperCase();const uniqueCode=method==='cash'?'NX'+String(Math.floor(100000+Math.random()*900000)):null;
-   const {data:order,error:oe}=await db.from('online_orders').insert({store_id:store.id,company_id:store.company_id,branch_id:store.branch_id,order_number:orderNo,unique_code:uniqueCode,payment_method:method,payment_status:method==='cash'?'awaiting_cash':'awaiting_payment',order_status:method==='cash'?'awaiting_cash':'awaiting_payment',customer_name:name,customer_phone:phone,customer_note:note,table_number:store.table_number_enabled?(tableNumber||null):null,service_date:body.serviceDate||null,service_time:body.serviceTime||null,client_brief:String(body.clientBrief||'').trim().slice(0,2000)||null,subtotal,total:subtotal}).select('id,public_token,order_number,total,unique_code,payment_method').single();if(oe)throw oe;
+   const {data:order,error:oe}=await db.from('online_orders').insert({store_id:store.id,company_id:store.company_id,branch_id:store.branch_id,order_number:orderNo,unique_code:uniqueCode,payment_method:method,payment_status:method==='cash'?'awaiting_cash':'awaiting_payment',order_status:method==='cash'?'awaiting_cash':'awaiting_payment',customer_name:name,customer_phone:phone,customer_note:note,table_number:store.table_number_enabled?(tableNumber||null):null,service_date:hasService?serviceDate||null:null,service_time:hasService?serviceTime||null:null,client_brief:hasService?clientBrief.slice(0,2000)||null:null,subtotal,total:subtotal}).select('id,public_token,order_number,total,unique_code,payment_method').single();if(oe)throw oe;
    const {error:ie}=await db.from('online_order_items').insert(lines.map(x=>({...x,order_id:order.id})));if(ie){await db.from('online_orders').delete().eq('id',order.id);throw ie;}
    return send(res,200,{order:{token:order.public_token,number:order.order_number,total:order.total,uniqueCode:order.unique_code,paymentMethod:order.payment_method}});
   }
@@ -121,7 +121,7 @@ export default async function handler(req,res){
   }
   if(action==='owner_list'){
    const companyId=String(body.companyId||''),branchId=body.branchId?String(body.branchId):null,{user}=await staffFor(db,req,companyId,branchId,['owner','kasir']);
-   let query=db.from('online_orders').select('id,branch_id,order_number,unique_code,payment_method,cash_received_amount,cash_change,customer_name,customer_phone,total,payment_status,order_status,created_at,payment_proof_path,customer_note,table_number').eq('company_id',companyId).order('created_at',{ascending:false}).limit(100);
+   let query=db.from('online_orders').select('id,branch_id,order_number,unique_code,payment_method,cash_received_amount,cash_change,customer_name,customer_phone,total,payment_status,order_status,created_at,payment_proof_path,customer_note,table_number,service_date,service_time,client_brief').eq('company_id',companyId).order('created_at',{ascending:false}).limit(100);
    if(branchId)query=query.eq('branch_id',branchId);
    const {data:orders,error}=await query;if(error)throw error;
    const withProof=await Promise.all((orders||[]).map(async o=>{if(!o.payment_proof_path)return {...o,paymentProofUrl:null,paymentProofError:null};const {data:s,error:se}=await db.storage.from(BUCKET).createSignedUrl(o.payment_proof_path,900);return {...o,paymentProofUrl:s?.signedUrl||null,paymentProofError:se?.message||null};}));
