@@ -27,3 +27,11 @@ comment on column public.online_orders.service_time is
   'Client requested service time. This is a requested schedule, not confirmed availability.';
 comment on column public.online_orders.client_brief is
   'Client brief or service scope submitted through the public ordering page.';
+
+-- Service requests remain pending quotation; only product orders use checkout payment states.
+alter table public.online_orders drop constraint if exists online_orders_payment_status_check;
+alter table public.online_orders add constraint online_orders_payment_status_check
+  check (payment_status in ('awaiting_quote','awaiting_payment','awaiting_cash','awaiting_verification','proof_submitted','approved','rejected'));
+alter table public.online_orders drop constraint if exists online_orders_order_status_check;
+alter table public.online_orders add constraint online_orders_order_status_check
+  check (order_status in ('awaiting_quote','awaiting_payment','awaiting_cash','awaiting_verification','queued','processing','ready','shipped','completed','cancelled'));
