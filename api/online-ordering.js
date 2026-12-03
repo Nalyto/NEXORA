@@ -56,9 +56,9 @@ export default async function handler(req,res){
   }
   if(action==='get_order_status'){
    const token=String(body.token||'');if(!token)return send(res,400,{error:'Kode pesanan tidak valid.'});
-   const {data:order,error:oe}=await db.from('online_orders').select('order_number,payment_status,order_status,table_number,rejection_note,updated_at').eq('public_token',token).maybeSingle();if(oe)throw oe;if(!order)return send(res,404,{error:'Pesanan tidak ditemukan.'});
+   const {data:order,error:oe}=await db.from('online_orders').select('order_number,payment_status,order_status,table_number,service_date,service_time,client_brief,rejection_note,updated_at').eq('public_token',token).maybeSingle();if(oe)throw oe;if(!order)return send(res,404,{error:'Pesanan tidak ditemukan.'});
    const labels={awaiting_payment:'Menunggu pembayaran',awaiting_cash:'Menunggu pembayaran di kasir',awaiting_verification:'Bukti pembayaran diterima, menunggu verifikasi',queued:'Pembayaran disetujui, pesanan masuk antrean',processing:'Pesanan sedang diproses',ready:'Pesanan siap',shipped:'Pesanan telah dikirim',completed:'Pesanan selesai',cancelled:'Pesanan dibatalkan'};
-   return send(res,200,{orderNumber:order.order_number,paymentStatus:order.payment_status,orderStatus:order.order_status,label:labels[order.order_status]||order.order_status,tableNumber:order.table_number||null,rejectionNote:order.rejection_note||null,updatedAt:order.updated_at});
+   return send(res,200,{orderNumber:order.order_number,paymentStatus:order.payment_status,orderStatus:order.order_status,label:labels[order.order_status]||order.order_status,tableNumber:order.table_number||null,serviceDate:order.service_date||null,serviceTime:order.service_time||null,clientBrief:order.client_brief||null,rejectionNote:order.rejection_note||null,updatedAt:order.updated_at});
   }
   if(action==='cancel_order'){
    const token=String(body.token||'');if(!token)return send(res,400,{error:'Kode pesanan tidak valid.'});
