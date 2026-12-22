@@ -26,6 +26,32 @@ export default async function handler(req,res){
  if(!KEY)return send(res,500,{error:'Konfigurasi server Supabase belum lengkap.'});
  const db=dbClient(),body=req.body||{},action=String(body.action||'');
  try{
+  if(action==='public_catalog'){
+   const companyId=String(body.companyId||''),branchId=String(body.branchId||'');
+   if(!companyId||!branchId)return send(res,400,{error:'Link Pre-Order tidak valid.'});
+   const {data:branch,error:be}=await db.from('branches').select('id,name,company_id').eq('id',branchId).eq('company_id',companyId).maybeSingle();if(be)throw be;if(!branch)return send(res,404,{error:'Cabang tidak ditemukan.'});
+   const {data:company,error:ce}=await db.from('companies').select('id,name').eq('id',companyId).maybeSingle();if(ce)throw ce;if(!company)return send(res,404,{error:'Perusahaan tidak ditemukan.'});
+   const {data:products,error:pe}=await db.from('products').select('legacy_id,name,price,is_active').eq('company_id',companyId).eq('is_active',true).order('name');if(pe)throw pe;
+   return send(res,200,{ok:true,company:{name:company.name},branch:{id:branch.id,name:branch.name},products:(products||[]).map(p=>({id:p.legacy_id,name:p.name,price:Number(p.price)||0}))});
+  }
+  if(action==='public_create'){
+   const companyId=String(body.companyId||''),branchId=String(body.branchId||''),customerName=String(body.customerName||'').trim(),customerPhone=String(body.customerPhone||'').trim(),note=String(body.note||'').trim(),items=Array.isArray(body.items)?body.items:[];
+   const readyAt=validDate(body.requestedReadyAt);
+   if(!companyId||!branchId)return send(res,400,{error:'Link Pre-Order tidak valid.'});
+   if(!customerName||customerName.length>100||!customerPhone||customerPhone.length>30||note.length>500)return send(res,400,{error:'Periksa nama, nomor WhatsApp, dan catatan.'});
+   if(!readyAt)return send(res,400,{error:'Pilih tanggal dan waktu yang masih akan datang.'});
+   if(!items.length||items.length>50)return send(res,400,{error:'Pilih minimal satu menu.'});
+   const {data:branch,error:be}=await db.from('branches').select('id,company_id').eq('id',branchId).eq('company_id',companyId).maybeSingle();if(be)throw be;if(!branch)return send(res,404,{error:'Cabang tidak ditemukan.'});
+   const ids=[...new Set(items.map(x=>String(x.productId||'')))];if(ids.some(x=>!x))return send(res,400,{error:'Menu pesanan tidak valid.'});
+   const {data:products,error:pe}=await db.from('products').select('legacy_id,name,price,is_active').eq('company_id',companyId).eq('is_active',true).in('legacy_id',ids);if(pe)throw pe;
+   if((products||[]).length!==ids.length)return send(res,409,{error:'Ada menu yang sudah tidak tersedia. Muat ulang halaman.'});
+   const byId=Object.fromEntries(products.map(p=>[p.legacy_id,p]));let lines=[],subtotal=0;
+   for(const item of items){const p=byId[String(item.productId)],qty=Math.floor(Number(item.quantity));if(!p||!Number.isFinite(qty)||qty<1||qty>99)return send(res,400,{error:'Jumlah menu tidak valid.'});const line=money(Number(p.price)*qty);subtotal=money(subtotal+line);lines.push({source_product_id:p.legacy_id,product_name:p.name,unit_price:p.price,quantity:qty,line_total:line});}
+   const orderNumber='PO-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
+   const {data:order,error:oe}=await db.from('pre_orders').insert({company_id:companyId,branch_id:branchId,order_number:orderNumber,customer_name:customerName,customer_phone:customerPhone,customer_note:note||null,fulfillment_type:body.fulfillmentType==='delivery'?'delivery':'pickup',requested_ready_at:readyAt.toISOString(),payment_method:'cash',payment_status:'unpaid',subtotal,discount:0,total:subtotal,down_payment:0,amount_paid:0}).select('id,order_number,total').single();if(oe)throw oe;
+   const {error:ie}=await db.from('pre_order_items').insert(lines.map(x=>({...x,pre_order_id:order.id})));if(ie){await db.from('pre_orders').delete().eq('id',order.id);throw ie;}
+   return send(res,200,{ok:true,order:{orderNumber:order.order_number,total:Number(order.total)}});
+  }
   if(action==='list'||action==='create'||action==='update_status'||action==='record_payment'){
    const companyId=String(body.companyId||''),branchId=body.branchId?String(body.branchId):null;
    if(!companyId)return send(res,400,{error:'Perusahaan belum dipilih.'});
