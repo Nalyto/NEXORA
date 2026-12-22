@@ -1,0 +1,97 @@
+import { createClient } from '@supabase/supabase-js';
+
+const URL=(process.env.SUPABASE_URL||'https://bejgqjqjtvkqanzuihby.supabase.co').replace(/\/$/,'');
+const KEY=process.env.SUPABASE_SECRET_KEY||process.env.SUPABASE_SERVICE_ROLE_KEY;
+const send=(res,status,body)=>res.status(status).setHeader('Content-Type','application/json').json(body);
+const dbClient=()=>createClient(URL,KEY,{auth:{autoRefreshToken:false,persistSession:false}});
+async function staffFor(db,req,companyId,branchId,allowed=['owner','manajer','kasir']){
+ const token=(req.headers.authorization||'').replace(/^Bearer\s+/i,'').trim();
+ if(!token)throw Object.assign(new Error('Sesi login diperlukan.'),{status:401});
+ const {data:{user},error}=await db.auth.getUser(token);
+ if(error||!user)throw Object.assign(new Error('Sesi login tidak valid.'),{status:401});
+ const {data:m,error:e}=await db.from('company_users').select('id,role,status').eq('company_id',companyId).eq('user_id',user.id).maybeSingle();
+ if(e)throw e;
+ const role=String(m?.role||'').toLowerCase();
+ if(!m||m.status!=='active'||!allowed.includes(role))throw Object.assign(new Error('Akun tidak memiliki izin untuk tindakan ini.'),{status:403});
+ if(branchId&&role!=='owner'){
+  const {data:link,error:le}=await db.from('company_user_branches').select('branch_id').eq('company_user_id',m.id).eq('branch_id',branchId).maybeSingle();
+  if(le)throw le;if(!link)throw Object.assign(new Error('Akun tidak memiliki akses ke cabang ini.'),{status:403});
+ }
+ return {user,role};
+}
+const money=n=>Math.round((Number(n)||0)*100)/100;
+function validDate(value){const d=new Date(value);return Number.isFinite(d.getTime())&&d.getTime()>Date.now()+60000?d:null;}
+export default async function handler(req,res){
+ if(req.method!=='POST')return send(res,405,{error:'Method not allowed'});
+ if(!KEY)return send(res,500,{error:'Konfigurasi server Supabase belum lengkap.'});
+ const db=dbClient(),body=req.body||{},action=String(body.action||'');
+ try{
+  if(action==='list'||action==='create'||action==='update_status'||action==='record_payment'){
+   const companyId=String(body.companyId||''),branchId=body.branchId?String(body.branchId):null;
+   if(!companyId)return send(res,400,{error:'Perusahaan belum dipilih.'});
+   const {user,role}=await staffFor(db,req,companyId,branchId,['owner','manajer','kasir']);
+   if(action==='list'){
+    let q=db.from('pre_orders').select('id,branch_id,order_number,customer_name,customer_phone,customer_note,fulfillment_type,requested_ready_at,status,payment_method,payment_status,subtotal,discount,total,down_payment,amount_paid,created_at').eq('company_id',companyId).order('requested_ready_at',{ascending:true}).limit(500);
+    if(branchId)q=q.eq('branch_id',branchId);
+    if(body.status&&body.status!=='all')q=q.eq('status',String(body.status));
+    const {data:orders,error}=await q;if(error)throw error;
+    const ids=(orders||[]).map(x=>x.id);let items=[];
+    if(ids.length){const {data,error:ie}=await db.from('pre_order_items').select('pre_order_id,source_product_id,product_name,unit_price,quantity,line_total').in('pre_order_id',ids);if(ie)throw ie;items=data||[];}
+    const grouped={};for(const x of items)(grouped[x.pre_order_id] ||= []).push(x);
+    return send(res,200,{ok:true,orders:(orders||[]).map(o=>({...o,items:grouped[o.id]||[]}))});
+   }
+   if(action==='create'){
+    const customerName=String(body.customerName||'').trim(),customerPhone=String(body.customerPhone||'').trim(),note=String(body.note||'').trim();
+    const readyAt=validDate(body.requestedReadyAt),items=Array.isArray(body.items)?body.items:[];
+    const fulfillment=['pickup','delivery'].includes(body.fulfillmentType)?body.fulfillmentType:'pickup';
+    const paymentMethod=['cash','qris','transfer'].includes(body.paymentMethod)?body.paymentMethod:'cash';
+    if(!branchId)return send(res,400,{error:'Cabang wajib dipilih.'});
+    if(!customerName||customerName.length>100||!customerPhone||customerPhone.length>30||note.length>500)return send(res,400,{error:'Nama, nomor telepon, atau catatan pelanggan tidak valid.'});
+    if(!readyAt)return send(res,400,{error:'Tanggal dan waktu pengambilan harus minimal satu menit dari sekarang.'});
+    if(!items.length||items.length>50)return send(res,400,{error:'Tambahkan 1–50 item produk.'});
+    const discount=money(body.discount),downPayment=money(body.downPayment);
+    if(discount<0||downPayment<0)return send(res,400,{error:'Diskon atau DP tidak valid.'});
+    const productIds=[...new Set(items.map(x=>String(x.productId||'')))];
+    if(productIds.some(x=>!x))return send(res,400,{error:'Item produk tidak valid.'});
+    const {data:products,error:pe}=await db.from('products').select('legacy_id,name,price,is_active').eq('company_id',companyId).eq('is_active',true).in('legacy_id',productIds);if(pe)throw pe;
+    if((products||[]).length!==productIds.length)return send(res,400,{error:'Ada produk yang tidak ditemukan atau tidak aktif.'});
+    const byId=Object.fromEntries(products.map(p=>[p.legacy_id,p]));let lines=[],subtotal=0;
+    for(const item of items){
+     const p=byId[String(item.productId)],qty=Number(item.quantity);
+     if(!p||!Number.isFinite(qty)||qty<=0||qty>10000)return send(res,400,{error:'Jumlah produk tidak valid.'});
+     const line=money(Number(p.price)*qty);subtotal=money(subtotal+line);
+     lines.push({source_product_id:p.legacy_id,product_name:p.name,unit_price:p.price,quantity:qty,line_total:line});
+    }
+    if(discount>subtotal)return send(res,400,{error:'Diskon tidak boleh melebihi subtotal.'});
+    const total=money(subtotal-discount);
+    if(downPayment>total)return send(res,400,{error:'DP tidak boleh melebihi total pesanan.'});
+    const orderNumber='PO-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
+    const paymentStatus=downPayment>=total&&total>0?'paid':downPayment>0?'dp_paid':'unpaid';
+    const {data:order,error:oe}=await db.from('pre_orders').insert({company_id:companyId,branch_id:branchId,order_number:orderNumber,customer_name:customerName,customer_phone:customerPhone,customer_note:note||null,fulfillment_type:fulfillment,requested_ready_at:readyAt.toISOString(),payment_method:paymentMethod,payment_status:paymentStatus,subtotal,discount,total,down_payment:downPayment,amount_paid:downPayment,created_by:user.id}).select('id,order_number,total,payment_status').single();
+    if(oe)throw oe;
+    const {error:ie}=await db.from('pre_order_items').insert(lines.map(x=>({...x,pre_order_id:order.id})));
+    if(ie){await db.from('pre_orders').delete().eq('id',order.id);throw ie;}
+    return send(res,200,{ok:true,order:{...order,remaining:money(total-downPayment)}});
+   }
+   if(action==='update_status'){
+    const id=String(body.orderId||''),next=String(body.status||'');
+    const transitions={pending:['confirmed','cancelled'],confirmed:['in_production','cancelled'],in_production:['ready','cancelled'],ready:['completed'],completed:[],cancelled:[]};
+    if(!id||!Object.hasOwn(transitions,'pending')||!Object.values(transitions).some(v=>v.includes(next)))return send(res,400,{error:'Status tujuan tidak valid.'});
+    const {data:order,error:oe}=await db.from('pre_orders').select('id,status').eq('id',id).eq('company_id',companyId).maybeSingle();if(oe)throw oe;if(!order)return send(res,404,{error:'Pre-Order tidak ditemukan.'});
+    if(!(transitions[order.status]||[]).includes(next))return send(res,409,{error:'Perubahan status tidak sesuai alur.'});
+    const {error:ue}=await db.from('pre_orders').update({status:next,updated_at:new Date().toISOString()}).eq('id',id);if(ue)throw ue;
+    return send(res,200,{ok:true,status:next});
+   }
+   if(action==='record_payment'){
+    const id=String(body.orderId||''),amount=money(body.amount);
+    if(!id||!Number.isFinite(amount)||amount<=0)return send(res,400,{error:'Nominal pembayaran tidak valid.'});
+    const {data:order,error:oe}=await db.from('pre_orders').select('id,total,amount_paid,payment_status').eq('id',id).eq('company_id',companyId).maybeSingle();if(oe)throw oe;if(!order)return send(res,404,{error:'Pre-Order tidak ditemukan.'});
+    const paid=money(Number(order.amount_paid)+amount);if(paid>Number(order.total))return send(res,409,{error:'Pembayaran melebihi sisa tagihan.'});
+    const status=paid>=Number(order.total)?'paid':paid>0?'dp_paid':'unpaid';
+    const {error:ue}=await db.from('pre_orders').update({amount_paid:paid,payment_status:status,updated_at:new Date().toISOString()}).eq('id',id);if(ue)throw ue;
+    return send(res,200,{ok:true,amountPaid:paid,paymentStatus:status,remaining:money(Number(order.total)-paid)});
+   }
+  }
+  return send(res,400,{error:'Aksi Pre-Order tidak dikenal.'});
+ }catch(e){console.error('pre-orders API:',e);return send(res,e.status||500,{error:e.message||'Gagal memproses Pre-Order.'});}
+}
