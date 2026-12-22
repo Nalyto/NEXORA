@@ -150,6 +150,23 @@ button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{
 .poPanel #po_list>.empty{min-height:205px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:28px;text-align:center;color:var(--muted);background:var(--surface2);border:1px dashed var(--line);border-radius:14px}.poEmptyIcon{width:48px;height:48px;display:grid;place-items:center;border-radius:15px;background:var(--primarySoft);color:var(--primary);font-size:22px}.poPanel #po_list>.empty b{font-size:14px;color:var(--text)}.poPanel #po_list>.empty span{font-size:12px}.poPanel #po_list>.empty button{margin-top:5px}
 @media(max-width:900px){.poStats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.poToolbar{align-items:flex-start;flex-direction:column;padding:17px;margin-bottom:14px}.poToolbar .actions{width:100%}.poToolbar .actions>*{flex:1}.poPanel{padding:14px}.poPanelHead{align-items:stretch;flex-direction:column}.poSearch{width:100%}.poTabs{overflow-x:auto;flex-wrap:nowrap}.poTabs button{flex:0 0 auto}.poStats{gap:9px}.poStat{min-height:100px;padding:12px;gap:9px}.poStatIcon{width:34px;height:34px;flex-basis:34px}.poStat b{font-size:20px}}
+
+/* Sidebar layout and account avatar refinement */
+.sidebar{overflow:hidden}
+.brand,.workspace,.sideBottom{flex-shrink:0}
+.nav{flex:1;min-height:0;overscroll-behavior:contain;scrollbar-width:thin}
+.workspace{min-width:0}
+.switchBtn,.switchMain{min-width:0}
+.profile{display:flex;align-items:center;gap:10px;min-width:0;padding:9px 7px;border:0;border-radius:13px;background:transparent;overflow:hidden;white-space:nowrap}
+.profile:hover{background:var(--surface2)}
+.profileAvatar{width:38px;height:38px;flex:0 0 38px;display:grid;place-items:center;border-radius:50%;background:linear-gradient(145deg,#635bff,#928bff);color:#fff;border:2px solid var(--surface);box-shadow:0 0 0 1px rgba(99,91,255,.2);font-size:12px;font-weight:850;letter-spacing:.2px}
+.profileDetails{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;opacity:0;pointer-events:none;transition:opacity .15s ease}
+.profileDetails b{display:block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);font-size:11px}
+.profileDetails span{font-size:10px;color:var(--muted);text-transform:capitalize}
+.profileChevron{flex:0 0 auto;color:var(--muted);opacity:0;transition:opacity .15s ease}
+.sidebar:hover .profileDetails,.sidebar:focus-within .profileDetails,.sidebar:hover .profileChevron,.sidebar:focus-within .profileChevron{opacity:1;pointer-events:auto}
+.sideBottom{padding-top:10px}
+@media(max-width:760px){.profileDetails,.profileChevron{opacity:1;pointer-events:auto}.profileDetails b{max-width:190px}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -568,7 +585,7 @@ function shell(){
  document.getElementById('app').innerHTML='<aside class="sidebar"><div class="brand"><div class="brandLogo">'+(c?.logo?'<img src="'+c.logo+'">':'N')+'</div><div><b>NEXORA</b><small>Smart Business</small></div></div>'+
  '<div class="workspace"><div class="workspaceLabel">Workspace</div><button class="switchBtn" onclick="workspaceModal()"><div class="switchMain"><b>'+esc(c?.name||'Pilih perusahaan')+'</b><span>'+esc(b?.name||'Pilih cabang')+' · '+esc(u?.role||'')+'</span></div><span>⌄</span></button></div>'+
  '<nav class="nav">'+groups.map(g=>'<div class="navGroup" data-group="'+g+'">'+g+'</div>'+navItems.filter(x=>x.group===g&&allowed(x.label)).map(x=>'<button class="'+(page===x.id?'active':'')+'" onclick="go(\''+x.id+'\')"><span class="ico">'+x.icon+'</span><span class="navLabel">'+x.label+'</span></button>').join('')).join('')+'</nav>'+
- '<div class="sideBottom"><button class="profile" onclick="accountSwitcher()" style="width:100%;text-align:left;color:inherit"><div class="avatar">'+initials(u?.name)+'</div><div><b>'+esc(u?.name||'User')+'</b><span>'+esc(u?.role||'')+'</span></div><span style="margin-left:auto">⌄</span></button></div></aside>'+
+ '<div class="sideBottom"><button class="profile" onclick="accountSwitcher()" title="Akun: '+esc(u?.name||'User')+'" aria-label="Buka menu akun" style="width:100%;text-align:left;color:inherit"><div class="profileAvatar">'+initials(u?.name)+'</div><div class="profileDetails"><b>'+esc(u?.name||'User')+'</b><span>'+esc(u?.role||'')+'</span></div><span class="profileChevron">⌄</span></button></div></aside>'+
  '<main class="main"><div class="topbar"><div class="pageTitle"><h1>'+esc(navItems.find(x=>x.id===page)?.label||'Dashboard')+'</h1><p>'+esc(c?.name||'')+' · '+esc(b?.name||'')+'</p></div><div class="topActions"><button class="iconBtn mobileMenuBtn" onclick="toggleMobileMenu()" title="Menu">☰</button><button class="iconBtn" onclick="workspaceModal()" title="Ganti workspace">⌂</button><button class="iconBtn desktopOnly" onclick="go(\'settings\')" title="Pengaturan">⚙</button></div></div><div id="content"></div></main><nav class="mobileNav">'+['dashboard','pos','transactions','customers'].map(id=>navItems.find(x=>x.id===id)).filter(x=>x&&allowed(x.label)).map(x=>'<button class="'+(page===x.id?'active':'')+'" onclick="go(\''+x.id+'\')"><div>'+x.icon+'</div>'+x.label+'</button>').join('')+'<button class="mobileNavMore" onclick="toggleMobileMenu()"><div>☰</div>Menu</button></nav>';
  applyTheme();({dashboard,companies,branches,users,customers,suppliers,pos,transactions,onlineOrdering,preOrders,purchases,consignment,consignmentInventory,consignmentFinance,products,inventory,recipes,production,finance,accounts,analytics,audit:auditPage,data,settings}[page]||dashboard)();
 }
