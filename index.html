@@ -616,11 +616,32 @@ function companyForm(editId){
 }
 let tempLogo='';
 function previewLogo(el){const f=el.files[0];if(!f)return;if(f.size>2e6)return toast('Logo maksimal 2 MB');const r=new FileReader();r.onload=()=>{tempLogo=r.result;document.getElementById('cf_preview').innerHTML='<img src="'+tempLogo+'">'};r.readAsDataURL(f)}
-function saveCompany(editId){
+async function saveCompany(editId){
  const name=document.getElementById('cf_name').value.trim();if(!name)return toast('Nama perusahaan wajib diisi');
- const o={id:editId||id(),name,type:document.getElementById('cf_type').value,tax:+document.getElementById('cf_tax').value||0,phone:document.getElementById('cf_phone').value.trim(),email:document.getElementById('cf_email').value.trim(),address:document.getElementById('cf_address').value.trim(),logo:tempLogo||(editId?S.companies.find(x=>x.id===editId)?.logo:'')};
- if(editId){const i=S.companies.findIndex(x=>x.id===editId);S.companies[i]=o}else{S.companies.push(o);currentUser().companyIds.push(o.id);const b={id:id(),companyId:o.id,name:'Kantor Utama',code:'HQ',address:o.address,phone:o.phone,status:true};S.branches.push(b);currentUser().branchIds.push(b.id);S.currentCompanyId=o.id;S.currentBranchId=b.id}
- tempLogo='';save();closeModal();render();toast('Perusahaan berhasil disimpan');
+ const data={name,type:document.getElementById('cf_type').value,tax:+document.getElementById('cf_tax').value||0,phone:document.getElementById('cf_phone').value.trim(),email:document.getElementById('cf_email').value.trim(),address:document.getElementById('cf_address').value.trim()};
+ const logo=tempLogo||(editId?S.companies.find(x=>x.id===editId)?.logo:'');
+ try{
+  let o,b;
+  if(currentUser()?.cloud){
+   const {data:{session}}=await supabaseClient.auth.getSession();if(!session?.access_token)throw new Error('Sesi login tidak ditemukan. Silakan login ulang.');
+   const response=await fetch('/api/companies',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({action:editId?'update':'create',companyId:editId||undefined,...data})});
+   const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Gagal menyimpan perusahaan.');
+   const c=result.company;o={id:c.id,name:c.name,type:c.type==='barang'?'Barang':c.type==='jasa'?'Jasa':'Barang + Jasa',tax:Number(c.tax_percent)||0,phone:c.phone||data.phone,email:c.email||data.email,address:c.address||data.address,logo:c.logo_url||logo,cloud:true};
+   if(editId){const i=S.companies.findIndex(x=>x.id===editId);if(i>=0)S.companies[i]=o;}
+   else{
+    b={id:result.branch.id,companyId:c.id,name:result.branch.name,code:result.branch.code,address:result.branch.address||'',phone:result.branch.phone||'',status:result.branch.is_active!==false};
+    S.companies.push(o);S.branches.push(b);
+    const u=currentUser();u.companyIds=[...new Set([...(u.companyIds||[]),c.id])];u.branchIds=[...new Set([...(u.branchIds||[]),b.id])];
+    u.memberships=[...(u.memberships||[]),{id:null,companyId:c.id,role:'owner',branchIds:[b.id]}];
+    S.currentCompanyId=c.id;S.currentBranchId=b.id;
+   }
+  }else{
+   o={id:editId||id(),...data,logo};
+   if(editId){const i=S.companies.findIndex(x=>x.id===editId);S.companies[i]=o}
+   else{S.companies.push(o);currentUser().companyIds.push(o.id);b={id:id(),companyId:o.id,name:'Kantor Utama',code:'HQ',address:o.address,phone:o.phone,status:true};S.branches.push(b);currentUser().branchIds.push(b.id);S.currentCompanyId=o.id;S.currentBranchId=b.id}
+  }
+  tempLogo='';save();closeModal();render();toast(editId?'Perusahaan berhasil diperbarui':'Perusahaan berhasil disimpan ke cloud');
+ }catch(e){toast('Perusahaan gagal disimpan: '+(e.message||'Coba lagi.'))}
 }
 function editCompany(id){tempLogo='';companyForm(id)}
 function branches(){
