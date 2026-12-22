@@ -20,6 +20,10 @@ async function staffFor(db,req,companyId,branchId,allowed=['owner','manajer','ka
  return {user,role};
 }
 const money=n=>Math.round((Number(n)||0)*100)/100;
+const proofBucket='pre-order-proofs';
+async function ensureProofBucket(db){const {data,error}=await db.storage.getBucket(proofBucket);if(!data){const {error:createError}=await db.storage.createBucket(proofBucket,{public:false,fileSizeLimit:5*1024*1024,allowedMimeTypes:['image/jpeg','image/png','image/webp','application/pdf']});if(createError&& !String(createError.message||'').toLowerCase().includes('already'))throw createError;}}
+async function saveProof(db,companyId,orderNumber,proof){if(!proof)return null;const match=String(proof.data||'').match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);if(!match)throw Object.assign(new Error('Format bukti pembayaran harus JPG, PNG, WEBP, atau PDF.'),{status:400});const mime=match[1],buffer=Buffer.from(match[2],'base64');if(!buffer.length||buffer.length>5*1024*1024)throw Object.assign(new Error('Ukuran bukti pembayaran maksimal 5 MB.'),{status:400});await ensureProofBucket(db);const ext=mime==='application/pdf'?'pdf':mime.split('/')[1].replace('jpeg','jpg');const path=companyId+'/'+orderNumber+'/'+Date.now()+'.'+ext;const {error}=await db.storage.from(proofBucket).upload(path,buffer,{contentType:mime,upsert:false});if(error)throw error;return path;}
+
 function validDate(value){const d=new Date(value);return Number.isFinite(d.getTime())&&d.getTime()>Date.now()+60000?d:null;}
 export default async function handler(req,res){
  if(req.method!=='POST')return send(res,405,{error:'Method not allowed'});
@@ -48,23 +52,23 @@ export default async function handler(req,res){
    const byId=Object.fromEntries(products.map(p=>[p.legacy_id,p]));let lines=[],subtotal=0;
    for(const item of items){const p=byId[String(item.productId)],qty=Math.floor(Number(item.quantity));if(!p||!Number.isFinite(qty)||qty<1||qty>99)return send(res,400,{error:'Jumlah menu tidak valid.'});const line=money(Number(p.price)*qty);subtotal=money(subtotal+line);lines.push({source_product_id:p.legacy_id,product_name:p.name,unit_price:p.price,quantity:qty,line_total:line});}
    const orderNumber='PO-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
-   const {data:order,error:oe}=await db.from('pre_orders').insert({company_id:companyId,branch_id:branchId,order_number:orderNumber,customer_name:customerName,customer_phone:customerPhone,customer_note:note||null,fulfillment_type:body.fulfillmentType==='delivery'?'delivery':'pickup',requested_ready_at:readyAt.toISOString(),payment_method:'cash',payment_status:'unpaid',subtotal,discount:0,total:subtotal,down_payment:0,amount_paid:0}).select('id,order_number,total').single();if(oe)throw oe;
+   const {data:order,error:oe}=await db.from('pre_orders').insert({company_id:companyId,branch_id:branchId,order_number:orderNumber,customer_name:customerName,customer_phone:customerPhone,customer_note:note||null,fulfillment_type:body.fulfillmentType==='delivery'?'delivery':'pickup',requested_ready_at:readyAt.toISOString(),payment_method:['cash','qris'].includes(body.paymentMethod)?body.paymentMethod:'cash',payment_status:'unpaid',subtotal,discount:0,total:subtotal,down_payment:0,amount_paid:0}).select('id,order_number,total').single();if(oe)throw oe;
    const {error:ie}=await db.from('pre_order_items').insert(lines.map(x=>({...x,pre_order_id:order.id})));if(ie){await db.from('pre_orders').delete().eq('id',order.id);throw ie;}
-   return send(res,200,{ok:true,order:{orderNumber:order.order_number,total:Number(order.total)}});
+   return send(res,200,{ok:true,order:{orderNumber:order.order_number,total:Number(order.total),paymentStatus:order.payment_status}});
   }
   if(action==='list'||action==='create'||action==='update_status'||action==='record_payment'){
    const companyId=String(body.companyId||''),branchId=body.branchId?String(body.branchId):null;
    if(!companyId)return send(res,400,{error:'Perusahaan belum dipilih.'});
    const {user,role}=await staffFor(db,req,companyId,branchId,['owner','manajer','kasir']);
    if(action==='list'){
-    let q=db.from('pre_orders').select('id,branch_id,order_number,customer_name,customer_phone,customer_note,fulfillment_type,requested_ready_at,status,payment_method,payment_status,subtotal,discount,total,down_payment,amount_paid,created_at').eq('company_id',companyId).order('requested_ready_at',{ascending:true}).limit(500);
+    let q=db.from('pre_orders').select('id,branch_id,order_number,customer_name,customer_phone,customer_note,fulfillment_type,requested_ready_at,status,payment_method,payment_status,subtotal,discount,total,down_payment,amount_paid,payment_proof_path,payment_proof_status,created_at').eq('company_id',companyId).order('requested_ready_at',{ascending:true}).limit(500);
     if(branchId)q=q.eq('branch_id',branchId);
     if(body.status&&body.status!=='all')q=q.eq('status',String(body.status));
     const {data:orders,error}=await q;if(error)throw error;
     const ids=(orders||[]).map(x=>x.id);let items=[];
     if(ids.length){const {data,error:ie}=await db.from('pre_order_items').select('pre_order_id,source_product_id,product_name,unit_price,quantity,line_total').in('pre_order_id',ids);if(ie)throw ie;items=data||[];}
     const grouped={};for(const x of items)(grouped[x.pre_order_id] ||= []).push(x);
-    return send(res,200,{ok:true,orders:(orders||[]).map(o=>({...o,items:grouped[o.id]||[]}))});
+    const withProof=await Promise.all((orders||[]).map(async o=>{let paymentProofUrl=null;if(o.payment_proof_path){const {data}=await db.storage.from(proofBucket).createSignedUrl(o.payment_proof_path,3600);paymentProofUrl=data?.signedUrl||null;}return {...o,paymentProofUrl,items:grouped[o.id]||[]};}));return send(res,200,{ok:true,orders:withProof});
    }
    if(action==='create'){
     const customerName=String(body.customerName||'').trim(),customerPhone=String(body.customerPhone||'').trim(),note=String(body.note||'').trim();
@@ -107,6 +111,10 @@ export default async function handler(req,res){
     if(!(transitions[order.status]||[]).includes(next))return send(res,409,{error:'Perubahan status tidak sesuai alur.'});
     const {error:ue}=await db.from('pre_orders').update({status:next,updated_at:new Date().toISOString()}).eq('id',id);if(ue)throw ue;
     return send(res,200,{ok:true,status:next});
+   }
+   if(action==='verify_payment_proof'){
+    const id=String(body.orderId||''),decision=body.decision==='approved'?'approved':'rejected';const {data:order,error:oe}=await db.from('pre_orders').select('id,total,amount_paid,down_payment,payment_proof_path').eq('id',id).eq('company_id',companyId).maybeSingle();if(oe)throw oe;if(!order||!order.payment_proof_path)return send(res,404,{error:'Bukti pembayaran tidak ditemukan.'});
+    const updates={payment_proof_status:decision,updated_at:new Date().toISOString()};if(decision==='rejected'){updates.amount_paid=0;updates.down_payment=0;updates.payment_status='unpaid';}const {error:ue}=await db.from('pre_orders').update(updates).eq('id',id);if(ue)throw ue;return send(res,200,{ok:true,decision});
    }
    if(action==='record_payment'){
     const id=String(body.orderId||''),amount=money(body.amount);
