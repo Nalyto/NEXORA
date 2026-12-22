@@ -386,7 +386,8 @@ async function signupSubmit(){
    if(errorEl)errorEl.textContent='Akun dibuat, tetapi setup perusahaan gagal: '+(e.message||'Silakan login lagi.');
  }
 }
-async function cloudProductsRequest(action,companyId,payload={}){const {data:{session}}=await supabaseClient.auth.getSession();if(!session?.access_token)throw new Error('Sesi login tidak ditemukan.');const response=await fetch('/api/products',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({action,companyId,...payload})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Sinkronisasi produk gagal.');return result;}
+function resolveCloudCompanyId(companyId){const u=currentUser();if(!u?.cloud)return companyId;const memberships=u.memberships||[];if(memberships.some(m=>m.companyId===companyId))return companyId;if(memberships.length===1)return memberships[0].companyId;throw new Error('ID perusahaan cloud tidak cocok. Muat ulang sesi atau pilih perusahaan yang benar.');}
+async function cloudProductsRequest(action,companyId,payload={}){companyId=resolveCloudCompanyId(companyId);const {data:{session}}=await supabaseClient.auth.getSession();if(!session?.access_token)throw new Error('Sesi login tidak ditemukan.');const response=await fetch('/api/products',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({action,companyId,...payload})});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Sinkronisasi produk gagal.');return result;}
 function mapCloudProduct(p,companyId){return {id:p.legacy_id,companyId,name:p.name,type:p.type==='Layanan'?'Layanan':'Produk',category:p.category||'Umum',price:Number(p.price)||0,cost:Number(p.cost)||0,stock:Number(p.stock)||0,status:p.is_active!==false,active:p.is_active!==false,cloud:true};}
 async function refreshCloudProducts(companyId=currentCompany()?.id){if(!companyId)return;const result=await cloudProductsRequest('list',companyId);S.products=(S.products||[]).filter(p=>p.companyId!==companyId).concat((result.products||[]).map(p=>mapCloudProduct(p,companyId)));save();return result.products||[];}
 async function loadCloudUser(authUser){
@@ -1185,7 +1186,7 @@ function preOrderBadge(s){return s==='completed'||s==='paid'?'green':s==='cancel
 async function copyCustomerPreOrderLink(){
  const c=currentCompany(),b=currentBranch();
  if(!c?.id||!b?.id)return toast('Perusahaan dan cabang belum dipilih.');
- const url=location.origin+'/preorder.html?company='+encodeURIComponent(c.id)+'&branch='+encodeURIComponent(b.id);
+ const companyId=resolveCloudCompanyId(c.id),branchId=b.id;const url=location.origin+'/preorder.html?company='+encodeURIComponent(companyId)+'&branch='+encodeURIComponent(branchId);
  try{await navigator.clipboard.writeText(url);toast('Link Pre-Order pelanggan berhasil disalin.');}
  catch(e){modal('Link Pre-Order pelanggan','<div class="field"><input readonly value="'+esc(url)+'" onclick="this.select()"></div><p class="muted small">Salin link ini dan bagikan kepada pelanggan.</p>');}
 }
