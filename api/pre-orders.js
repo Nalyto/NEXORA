@@ -114,7 +114,7 @@ export default async function handler(req,res){
    }
    if(action==='verify_payment_proof'){
     const id=String(body.orderId||''),decision=body.decision==='approved'?'approved':'rejected';const {data:order,error:oe}=await db.from('pre_orders').select('id,total,amount_paid,down_payment,payment_proof_path').eq('id',id).eq('company_id',companyId).maybeSingle();if(oe)throw oe;if(!order||!order.payment_proof_path)return send(res,404,{error:'Bukti pembayaran tidak ditemukan.'});
-    const updates={payment_proof_status:decision,updated_at:new Date().toISOString()};if(decision==='rejected'){updates.amount_paid=0;updates.down_payment=0;updates.payment_status='unpaid';}const {error:ue}=await db.from('pre_orders').update(updates).eq('id',id);if(ue)throw ue;return send(res,200,{ok:true,decision});
+    const updates={payment_proof_status:decision,updated_at:new Date().toISOString()};if(decision==='approved'){const paid=money(Number(order.down_payment)||0);updates.amount_paid=paid;updates.payment_status=paid>=Number(order.total)&&Number(order.total)>0?'paid':paid>0?'dp_paid':'unpaid';}else{updates.amount_paid=0;updates.down_payment=0;updates.payment_status='unpaid';}const {error:ue}=await db.from('pre_orders').update(updates).eq('id',id);if(ue)throw ue;return send(res,200,{ok:true,decision});
    }
    if(action==='record_payment'){
     const id=String(body.orderId||''),amount=money(body.amount);
