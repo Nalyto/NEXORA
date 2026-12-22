@@ -21,7 +21,7 @@ export default async function handler(req,res){
   if(action==='list'){
    const {data,error}=await db.from('products').select('legacy_id,name,type,category,price,cost,stock,is_active,updated_at').eq('company_id',companyId).eq('is_active',true).order('name');
    if(error)throw error;
-   return json(res,200,{ok:true,products:data||[]});
+   return json(res,200,{ok:true,products:(data||[]).map(p=>({...p,type:p.type==='jasa'?'Layanan':'Produk'}))});
   }
   if(action==='import_legacy'||action==='upsert'){
    if(!canManage)return json(res,403,{error:'Hanya Owner atau Manajer yang dapat mengelola master produk.'});
@@ -35,7 +35,7 @@ export default async function handler(req,res){
    }
    const rows=incoming.map(p=>({
     company_id:companyId,legacy_id:String(p.id||p.legacy_id||'').slice(0,120),
-    name:String(p.name||'').trim().slice(0,160),type:p.type==='Layanan'?'Layanan':'Produk',
+    name:String(p.name||'').trim().slice(0,160),type:(p.type==='Layanan'||p.type==='jasa')?'jasa':'barang',
     category:String(p.category||'Umum').trim().slice(0,100)||'Umum',
     price:Math.max(0,Number(p.price)||0),cost:Math.max(0,Number(p.cost)||0),
     stock:Math.max(0,Number(p.stock)||0),is_active:p.status===false||p.active===false?false:true,updated_at:new Date().toISOString()
