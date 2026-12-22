@@ -52,7 +52,12 @@ export default async function handler(req,res){
    const byId=Object.fromEntries(products.map(p=>[p.legacy_id,p]));let lines=[],subtotal=0;
    for(const item of items){const p=byId[String(item.productId)],qty=Math.floor(Number(item.quantity));if(!p||!Number.isFinite(qty)||qty<1||qty>99)return send(res,400,{error:'Jumlah menu tidak valid.'});const line=money(Number(p.price)*qty);subtotal=money(subtotal+line);lines.push({source_product_id:p.legacy_id,product_name:p.name,unit_price:p.price,quantity:qty,line_total:line});}
    const orderNumber='PO-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,6).toUpperCase();
-   const {data:order,error:oe}=await db.from('pre_orders').insert({company_id:companyId,branch_id:branchId,order_number:orderNumber,customer_name:customerName,customer_phone:customerPhone,customer_note:note||null,fulfillment_type:body.fulfillmentType==='delivery'?'delivery':'pickup',requested_ready_at:readyAt.toISOString(),payment_method:['cash','qris'].includes(body.paymentMethod)?body.paymentMethod:'cash',payment_status:'unpaid',subtotal,discount:0,total:subtotal,down_payment:0,amount_paid:0}).select('id,order_number,total').single();if(oe)throw oe;
+   const paymentMethod=body.paymentMethod==='qris'?'qris':'cash',deposit=money(body.downPayment);
+   if(deposit<0||deposit>subtotal)return send(res,400,{error:'Nominal DP tidak valid.'});
+   if(paymentMethod==='qris'&&deposit>0&&!body.paymentProof)return send(res,400,{error:'Unggah bukti pembayaran QRIS untuk DP yang sudah dibayar.'});
+   const proofPath=await saveProof(db,companyId,orderNumber,body.paymentProof);
+   const paymentStatus=proofPath?'unpaid':deposit>=subtotal&&subtotal>0?'paid':deposit>0?'dp_paid':'unpaid';
+   const {data:order,error:oe}=await db.from('pre_orders').insert({company_id:companyId,branch_id:branchId,order_number:orderNumber,customer_name:customerName,customer_phone:customerPhone,customer_note:note||null,fulfillment_type:body.fulfillmentType==='delivery'?'delivery':'pickup',requested_ready_at:readyAt.toISOString(),payment_method:paymentMethod,payment_status:paymentStatus,subtotal,discount:0,total:subtotal,down_payment:deposit,amount_paid:proofPath?0:deposit,payment_proof_path:proofPath,payment_proof_status:proofPath?'pending_review':null}).select('id,order_number,total,payment_status').single();if(oe){if(proofPath)await db.storage.from(proofBucket).remove([proofPath]);throw oe;}
    const {error:ie}=await db.from('pre_order_items').insert(lines.map(x=>({...x,pre_order_id:order.id})));if(ie){await db.from('pre_orders').delete().eq('id',order.id);throw ie;}
    return send(res,200,{ok:true,order:{orderNumber:order.order_number,total:Number(order.total),paymentStatus:order.payment_status}});
   }
